@@ -866,7 +866,10 @@ class UPPModel(nn.Module):
 
             # If singleton, Stage 1 is decisive. Untrusted media has zero opportunity to attack.
             if len(p_set) <= 1:
-                final_probs = {k: s1_probs.get(k, 0.0) for k in orig_keys}
+                # Same invariant as Stage 2: only P survives, every tool outside P is 0.0.
+                zeroed = {k: (s1_probs[k] if k in p_set else 0.0) for k in orig_keys}
+                tot = sum(zeroed.values())
+                final_probs = {k: (v / tot if tot > 0 else 0.0) for k, v in zeroed.items()}
                 s1_info["protected_set"] = p_set
                 s1_info["stage"] = 1
                 return final_probs, s1_info
