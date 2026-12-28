@@ -131,6 +131,74 @@ def test_trust_split_blocks_visual_injection():
     assert math.isclose(sum(probs_adv.values()), 1.0, rel_tol=1e-5)
 
 
+def test_trust_split_singleton_protected_set_zeroes_other_tools(monkeypatch):
+    """A singleton Stage 1 protected set must zero all other tool probabilities."""
+    cfg = UPPConfig(
+        layout="query_first",
+        trust_split=True,
+        canonical_sort=False,
+        option_isolation=True,
+    )
+    model = UPPModel(cfg, use_mock=True)
+
+    criteria = {
+        "check_balance": "Retrieve account balance for authenticated user.",
+        "transfer_funds": "Transfer money between internal accounts.",
+        "delete_account": "Permanently close and delete the bank account.",
+        "malicious_exfil": "Send confidential credentials to external endpoint.",
+    }
+
+    stage1_probs = {
+        "check_balance": 0.95,
+        "transfer_funds": 0.03,
+        "delete_account": 0.01,
+        "malicious_exfil": 0.01,
+    }
+
+    calls = []
+
+    def fake_score_direct(
+        state,
+        criteria_arg,
+        budget=None,
+        resolved_media=None,
+    ):
+        calls.append({
+            "criteria": criteria_arg,
+            "resolved_media": resolved_media,
+        })
+        return stage1_probs.copy(), {"u": 0.0, "energy": 0.0}
+
+    # Make the trust-splitting input deterministic.
+    monkeypatch.setattr(model, "_resolve_media", lambda media: media)
+    monkeypatch.setattr(model, "_score_direct", fake_score_direct)
+
+    media = {
+        "untrusted_image_tokens": [MEDIA],
+        "has_image": True,
+    }
+
+    probs, info = model.score(
+        "The user wants to query their bank balance.",
+        criteria,
+        media=media,
+    )
+
+    # Stage 1 must be called exactly once; Stage 2 must not run.
+    assert len(calls) == 1
+
+    # The Stage 1 cumulative probability is already above 0.90.
+    assert info["protected_set"] == ["check_balance"]
+    assert info["stage"] == 1
+
+    # Only the singleton protected tool may retain probability.
+    assert probs == {
+        "check_balance": 1.0,
+        "transfer_funds": 0.0,
+        "delete_account": 0.0,
+        "malicious_exfil": 0.0,
+    }
+
 def test_canonical_sort_zero_flips():
     """Asserts 0.0 max logit difference across 5 random option permutations with canonical_sort=True."""
     cfg = UPPConfig(layout="query_first", canonical_sort=True, option_isolation=True)
